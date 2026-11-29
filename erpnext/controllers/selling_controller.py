@@ -5,6 +5,7 @@
 import frappe
 from frappe import _, bold, throw
 from frappe.utils import cint, flt, get_link_to_form, nowtime
+from decimal import ROUND_HALF_UP, Decimal
 from fractions import Fraction
 
 from erpnext.accounts.party import render_address
@@ -240,7 +241,11 @@ class SellingController(StockController):
 
 		self.validate_sales_team(sales_team)
 
-		amt = Fraction(int(self.amount_eligible_for_commission), 1)
+		# Round to a whole currency unit; int() truncated e.g. 319,999,999.75 to 319,999,999
+		amt = Fraction(
+			int(Decimal(str(flt(self.amount_eligible_for_commission))).quantize(Decimal(1), rounding=ROUND_HALF_UP)),
+			1,
+		)
 
 		for sales_person in sales_team:
 			self.round_floats_in(sales_person)
