@@ -187,6 +187,35 @@ def find_active_replacement(cancelled_so):
 	"""
 	cancelled = frappe.db.get_value("Sales Order", cancelled_so, ["customer", "creation"], as_dict=True)
 
+	active = get_active_successors(cancelled_so)
+	if not active:
+		return None
+
+	# A linked order may be one of several split orders; the group's first order owns the payment
+	active |= get_split_siblings(active)
+
+	candidates = frappe.db.get_all(
+		"Sales Order",
+		filters={
+			"name": ["in", list(active)],
+			"cancelled_status": "Uncancelled",
+			"customer": cancelled.customer,
+			"financial_status": ["in", ["Pending", "Partially Paid", "Paid"]],
+			"grand_total": [">", 0],
+			"creation": [">", cancelled.creation],
+		},
+		order_by="creation asc",
+		limit=1,
+		pluck="name",
+	)
+	return candidates[0] if candidates else None
+
+
+def get_active_successors(cancelled_so):
+	"""
+	Uncancelled Sales Orders reached by walking forward from a cancelled order (SO1 -> SO2 -> SO3)
+	via Sales Order Reference / haravan_ref_order_id, passing through cancelled ones.
+	"""
 	visited = {cancelled_so}
 	to_visit = [cancelled_so]
 	active = set()
@@ -217,45 +246,31 @@ def find_active_replacement(cancelled_so):
 			else:
 				active.add(name)
 
-	if not active:
-		return None
+	return active
 
-	# A linked order may be one of several split orders; the group's first order owns the payment
+
+def get_split_siblings(sales_orders):
+	"""Uncancelled split orders in the same split groups as the given Sales Orders."""
 	split_groups = {
 		g
 		for g in frappe.db.get_all(
-			"Sales Order", filters={"name": ["in", list(active)], "is_split_order": 1}, pluck="split_order_group"
+			"Sales Order", filters={"name": ["in", list(sales_orders)], "is_split_order": 1}, pluck="split_order_group"
 		)
 		if g
 	}
-	if split_groups:
-		active.update(
-			frappe.db.get_all(
-				"Sales Order",
-				filters={
-					"split_order_group": ["in", list(split_groups)],
-					"is_split_order": 1,
-					"cancelled_status": "Uncancelled",
-				},
-				pluck="name",
-			)
+	if not split_groups:
+		return set()
+	return set(
+		frappe.db.get_all(
+			"Sales Order",
+			filters={
+				"split_order_group": ["in", list(split_groups)],
+				"is_split_order": 1,
+				"cancelled_status": "Uncancelled",
+			},
+			pluck="name",
 		)
-
-	candidates = frappe.db.get_all(
-		"Sales Order",
-		filters={
-			"name": ["in", list(active)],
-			"cancelled_status": "Uncancelled",
-			"customer": cancelled.customer,
-			"financial_status": ["in", ["Pending", "Partially Paid", "Paid"]],
-			"grand_total": [">", 0],
-			"creation": [">", cancelled.creation],
-		},
-		order_by="creation asc",
-		limit=1,
-		pluck="name",
 	)
-	return candidates[0] if candidates else None
 
 
 def remap_payment_entry(payment_entry, old_so, new_so):
