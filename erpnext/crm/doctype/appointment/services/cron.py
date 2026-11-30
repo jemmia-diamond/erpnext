@@ -1,5 +1,5 @@
 import frappe
-from frappe.utils import add_to_date, getdate, now_datetime
+from frappe.utils import add_to_date, getdate, now, now_datetime
 from erpnext.utilities.phone_utils import get_phone_variants
 
 
@@ -37,6 +37,20 @@ def get_sales_order_group_info(so_name, split_order_group_name=None, grand_total
 		return group_cache[split_order_group_name]
 
 	return float(grand_total or 0), (so_name or "")
+
+
+def _bump_modified(names):
+	"""
+	Bump `modified` (only) for appointments written via set_value(update_modified=False),
+	so the data warehouse incremental sync picks them up. modified_by is left untouched.
+	Uses frappe.utils.now() (Frappe system timezone), not MariaDB NOW().
+	"""
+	if not names:
+		return
+	frappe.db.sql(
+		"UPDATE `tabAppointment` SET `modified` = %(now)s WHERE `name` IN %(names)s",
+		{"now": now(), "names": tuple(names)},
+	)
 
 
 def cleanup_duplicate_appointment_sales_orders():
@@ -126,6 +140,7 @@ def cleanup_duplicate_appointment_sales_orders():
 		})
 
 	if unmapped_appointments:
+		_bump_modified({row["appointment"] for row in unmapped_appointments})
 		frappe.db.commit()
 
 	return unmapped_appointments
@@ -153,6 +168,7 @@ def map_sales_orders_to_appointments():
 	earliest_time = add_to_date(now_datetime(), days=-15)
 	earliest_date = add_to_date(now_datetime(), days=-15).date()
 	group_cache = {}
+	touched_appointments = set()
 
 	# Track Sales Orders already mapped to an appointment
 	mapped_so_names = set(
@@ -282,6 +298,7 @@ def map_sales_orders_to_appointments():
 						},
 						update_modified=False,
 					)
+					touched_appointments.add(target_appt.name)
 					unmapped_appointments.remove(target_appt)
 					mapped_so_names.add(so.name)
 					if so.split_order_group_name:
@@ -327,7 +344,9 @@ def map_sales_orders_to_appointments():
 
 			if updates:
 				frappe.db.set_value("Appointment", appt.name, updates, update_modified=False)
+				touched_appointments.add(appt.name)
 		except Exception as e:
 			frappe.log_error(f"Failed to sync group order fields for Appointment {appt.name}: {e!s}")
 
+	_bump_modified(touched_appointments)
 	frappe.db.commit()
