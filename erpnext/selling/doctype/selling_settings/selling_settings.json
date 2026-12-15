@@ -45,6 +45,14 @@
   "enable_utm",
   "experimental_section",
   "use_legacy_js_reactivity",
+  "promotion_tab",
+  "order_tier_voucher_section",
+  "auto_create_order_tier_voucher",
+  "order_tier_voucher_promotion_group",
+  "column_break_otv",
+  "order_tier_voucher_excluded_types",
+  "order_tier_voucher_rules_section",
+  "order_tier_voucher_rules",
   "subcontracting_inward_tab",
   "section_break_zwh6",
   "allow_delivery_of_overproduced_qty",
@@ -320,6 +328,55 @@
    "fieldname": "enable_utm",
    "fieldtype": "Check",
    "label": "Enable UTM"
+  },
+  {
+   "fieldname": "promotion_tab",
+   "fieldtype": "Tab Break",
+   "label": "Promotion"
+  },
+  {
+   "description": "Auto-create a fixed-amount Promotion (priority set per tier) (\"MM.YYYY: Voucher X (Y% đơn hàng) - ORDERxxx\") when a Sales Order is inserted, and add it to the main diamond line's promotions.",
+   "fieldname": "order_tier_voucher_section",
+   "fieldtype": "Section Break",
+   "label": "Order Tier Voucher"
+  },
+  {
+   "default": "0",
+   "fieldname": "auto_create_order_tier_voucher",
+   "fieldtype": "Check",
+   "label": "Auto-create Order Tier Voucher"
+  },
+  {
+   "depends_on": "auto_create_order_tier_voucher",
+   "fieldname": "order_tier_voucher_promotion_group",
+   "fieldtype": "Link",
+   "label": "Promotion Group",
+   "options": "Promotion Group"
+  },
+  {
+   "fieldname": "column_break_otv",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Hàng Bảo Hành\nHàng Sửa Chữa\nHộp Quà\nQuà Tặng",
+   "depends_on": "auto_create_order_tier_voucher",
+   "description": "Sales Order Item types (one per line, case-insensitive) excluded from the order value and never given the voucher.",
+   "fieldname": "order_tier_voucher_excluded_types",
+   "fieldtype": "Small Text",
+   "label": "Excluded Item Types"
+  },
+  {
+   "depends_on": "auto_create_order_tier_voucher",
+   "fieldname": "order_tier_voucher_rules_section",
+   "fieldtype": "Section Break"
+  },
+  {
+   "depends_on": "auto_create_order_tier_voucher",
+   "fieldname": "order_tier_voucher_rules",
+   "fieldtype": "Table",
+   "label": "Tiers",
+   "mandatory_depends_on": "auto_create_order_tier_voucher",
+   "options": "Order Tier Voucher Rule"
   }
  ],
  "grid_page_length": 50,
@@ -329,7 +386,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-03-16 13:28:18.988883",
+ "modified": "2026-12-15 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Selling",
  "name": "Selling Settings",
