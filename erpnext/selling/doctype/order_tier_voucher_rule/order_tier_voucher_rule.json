@@ -1,0 +1,63 @@
+{
+ "actions": [],
+ "creation": "2026-12-15 15:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "from_amount",
+  "to_amount",
+  "discount_percent",
+  "priority"
+ ],
+ "fields": [
+  {
+   "columns": 3,
+   "description": "Order value from (inclusive)",
+   "fieldname": "from_amount",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "From Amount",
+   "reqd": 1
+  },
+  {
+   "columns": 3,
+   "description": "Order value up to (exclusive). Leave 0 for no upper limit.",
+   "fieldname": "to_amount",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "To Amount"
+  },
+  {
+   "columns": 2,
+   "fieldname": "discount_percent",
+   "fieldtype": "Percent",
+   "in_list_view": 1,
+   "label": "Discount %",
+   "reqd": 1
+  },
+  {
+   "columns": 2,
+   "default": "G4",
+   "fieldname": "priority",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Priority",
+   "options": "G0\nG1\nG2\nG3\nG4\nG5\nG6\nG7",
+   "reqd": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-15 15:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Selling",
+ "name": "Order Tier Voucher Rule",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

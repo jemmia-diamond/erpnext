@@ -45,6 +45,13 @@
   "enable_utm",
   "experimental_section",
   "use_legacy_js_reactivity",
+  "promotion_tab",
+  "order_tier_voucher_section",
+  "order_tier_voucher_promotion_group",
+  "column_break_otv",
+  "order_tier_voucher_excluded_types",
+  "order_tier_voucher_rules_section",
+  "order_tier_voucher_rules",
   "subcontracting_inward_tab",
   "section_break_zwh6",
   "allow_delivery_of_overproduced_qty",
@@ -320,6 +327,44 @@
    "fieldname": "enable_utm",
    "fieldtype": "Check",
    "label": "Enable UTM"
+  },
+  {
+   "fieldname": "promotion_tab",
+   "fieldtype": "Tab Break",
+   "label": "Promotion"
+  },
+  {
+   "description": "Tiers for the fixed-amount Promotion (\"MM.YYYY: Voucher X (Y% đơn hàng) - ORDERxxx\") created from the \"Tạo CTKM theo % đơn\" button on a Sales Order Item.",
+   "fieldname": "order_tier_voucher_section",
+   "fieldtype": "Section Break",
+   "label": "Order Tier Voucher"
+  },
+  {
+   "fieldname": "order_tier_voucher_promotion_group",
+   "fieldtype": "Link",
+   "label": "Promotion Group",
+   "options": "Promotion Group"
+  },
+  {
+   "fieldname": "column_break_otv",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Hàng Bảo Hành\nHàng Sửa Chữa\nHộp Quà\nQuà Tặng",
+   "description": "Sales Order Item types (one per line, case-insensitive) excluded from the order value and never given the voucher.",
+   "fieldname": "order_tier_voucher_excluded_types",
+   "fieldtype": "Small Text",
+   "label": "Excluded Item Types"
+  },
+  {
+   "fieldname": "order_tier_voucher_rules_section",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "order_tier_voucher_rules",
+   "fieldtype": "Table",
+   "label": "Tiers",
+   "options": "Order Tier Voucher Rule"
   }
  ],
  "grid_page_length": 50,
@@ -329,7 +374,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-03-16 13:28:18.988883",
+ "modified": "2026-12-15 16:35:13.387876",
  "modified_by": "Administrator",
  "module": "Selling",
  "name": "Selling Settings",

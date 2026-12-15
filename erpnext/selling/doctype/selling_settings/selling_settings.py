@@ -4,6 +4,8 @@
 # For license information, please see license.txt
 
 
+from itertools import pairwise
+
 import frappe
 from frappe import _
 from frappe.custom.doctype.property_setter.property_setter import make_property_setter
@@ -31,6 +33,10 @@ class SellingSettings(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
+		from erpnext.selling.doctype.order_tier_voucher_rule.order_tier_voucher_rule import (
+			OrderTierVoucherRule,
+		)
+
 		allow_against_multiple_purchase_orders: DF.Check
 		allow_delivery_of_overproduced_qty: DF.Check
 		allow_multiple_items: DF.Check
@@ -54,6 +60,9 @@ class SellingSettings(Document):
 		hide_tax_id: DF.Check
 		maintain_same_rate_action: DF.Literal["Stop", "Warn"]
 		maintain_same_sales_rate: DF.Check
+		order_tier_voucher_excluded_types: DF.SmallText | None
+		order_tier_voucher_promotion_group: DF.Link | None
+		order_tier_voucher_rules: DF.Table[OrderTierVoucherRule]
 		role_to_override_stop_action: DF.Link | None
 		sales_update_frequency: DF.Literal["Monthly", "Each Transaction", "Daily"]
 		selling_price_list: DF.Link | None
@@ -92,12 +101,30 @@ class SellingSettings(Document):
 		)
 
 		self.validate_fallback_to_default_price_list()
+		self.validate_order_tier_voucher_rules()
 
 		if old_doc.enable_tracking_sales_commissions != self.enable_tracking_sales_commissions:
 			toggle_tracking_sales_commissions_section(not self.enable_tracking_sales_commissions)
 
 		if old_doc.enable_utm != self.enable_utm:
 			toggle_utm_analytics_section(not self.enable_utm)
+
+	def validate_order_tier_voucher_rules(self):
+		rules = sorted(self.get("order_tier_voucher_rules") or [], key=lambda r: r.from_amount)
+		for rule in rules:
+			if rule.to_amount and rule.to_amount <= rule.from_amount:
+				frappe.throw(
+					_("Order Tier Voucher row {0}: To Amount must be greater than From Amount").format(
+						rule.idx
+					)
+				)
+			if not 0 < rule.discount_percent < 100:
+				frappe.throw(
+					_("Order Tier Voucher row {0}: Discount % must be between 0 and 100").format(rule.idx)
+				)
+		for prev, nxt in pairwise(rules):
+			if not prev.to_amount or prev.to_amount > nxt.from_amount:
+				frappe.throw(_("Order Tier Voucher rows {0} and {1} overlap").format(prev.idx, nxt.idx))
 
 	def validate_fallback_to_default_price_list(self):
 		if (
