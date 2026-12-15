@@ -1,12 +1,13 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and contributors
 # For license information, please see license.txt
 
-"""Auto-create the order-value tier voucher (e.g. 120tr+ → 2%) for a new Sales Order.
+"""Order-value tier voucher (e.g. 120tr+ → 2%) for a Sales Order, created from the
+"Tạo CTKM theo % đơn" button on a Sales Order Item.
 
 Haravan allows one discount per line, so the tier discount is baked into the
 LINEDISCOUNT by sales. In ERP it used to be recorded by hand as a one-off
 "Voucher X (2% đơn hàng) - ORDERxxx" Promotion. This creates that Promotion
-automatically (priority set per tier, default G4) and adds it to the main diamond line.
+(priority set per tier, default G4) and adds it to the chosen line.
 """
 
 import json
@@ -54,7 +55,7 @@ def preview_order_tier_voucher(sales_order_name, item_name=None, percent=None):
 	"""
 	sales_order = frappe.get_doc("Sales Order", sales_order_name)
 	sales_order.check_permission("read")
-	plan = _plan(sales_order, manual=True, item_name=item_name, percent=percent)
+	plan = _plan(sales_order, item_name=item_name, percent=percent)
 	target = plan.target
 	price_now = _line_unit_price(target, plan.promos, skip_vouchers=False)
 	price_after = price_now - plan.amount / flt(target.qty or 1)
@@ -80,9 +81,7 @@ def create_order_tier_voucher_for(sales_order_name, item_name=None, percent=None
 	"""Manual button: with item_name the voucher goes on that line; otherwise on the main diamond line."""
 	sales_order = frappe.get_doc("Sales Order", sales_order_name)
 	sales_order.check_permission("write")
-	promotion, target = create_order_tier_voucher(
-		sales_order, manual=True, item_name=item_name, percent=percent
-	)
+	promotion, target = create_order_tier_voucher(sales_order, item_name=item_name, percent=percent)
 	return {
 		"name": promotion.name,
 		"title": promotion.title,
@@ -91,17 +90,12 @@ def create_order_tier_voucher_for(sales_order_name, item_name=None, percent=None
 	}
 
 
-def create_order_tier_voucher(sales_order, manual=False, item_name=None, percent=None):
+def create_order_tier_voucher(sales_order, item_name=None, percent=None):
 	"""Create the tier voucher and add it to a line (the given item, or the main diamond line).
 
-	Automatic (after_insert): returns None silently when anything doesn't apply.
-	Manual: ignores the auto-create toggle and existing line promotions, and
-	throws the reason instead of returning None.
-	Returns (promotion, target item).
+	Throws the reason when it doesn't apply. Returns (promotion, target item).
 	"""
-	plan = _plan(sales_order, manual=manual, item_name=item_name, percent=percent)
-	if not plan:
-		return
+	plan = _plan(sales_order, item_name=item_name, percent=percent)
 
 	promotion = frappe.get_doc(
 		{
@@ -115,6 +109,10 @@ def create_order_tier_voucher(sales_order, manual=False, item_name=None, percent
 			"promotion_type": "Khác",
 			"start_date": plan.today,
 			"end_date": plan.today,
+			# One-off voucher for this order: off the active list right away (MKT, 15/12).
+			# Still findable for re-created orders in the same month (promotion_query ignores is_active).
+			"is_active": 0,
+			"is_expired": 1,
 			"promotion_month": frappe.db.get_value("Promotion Month", {"title": plan.month_label}),
 			"promotion_group": plan.settings.order_tier_voucher_promotion_group,
 		}
@@ -128,16 +126,13 @@ def create_order_tier_voucher(sales_order, manual=False, item_name=None, percent
 	return promotion, plan.target
 
 
-def _plan(sales_order, manual=False, item_name=None, percent=None):
+def _plan(sales_order, item_name=None, percent=None):
 	"""Work out the voucher (amount, title, target line) without creating anything."""
 
 	def skip(reason):
-		if manual:
-			frappe.throw(reason, title=_("Không tạo được CTKM"))
+		frappe.throw(reason, title=_("Không tạo được CTKM"))
 
 	settings = frappe.get_cached_doc("Selling Settings")
-	if not manual and not settings.auto_create_order_tier_voucher:
-		return
 
 	excluded = _normalized_lines(settings.order_tier_voucher_excluded_types)
 	lines = [
@@ -156,14 +151,10 @@ def _plan(sales_order, manual=False, item_name=None, percent=None):
 		diamonds = [item for item in lines if _norm(item.get("type")) in DIAMOND_TYPES]
 		target = max(diamonds or lines, key=lambda item: flt(item.amount))
 
-	# Per-item button: only this item; automatic: any line.
+	# Given item: only that line; otherwise any line.
 	existing = _find_tier_voucher([target] if item_name else lines, settings.order_tier_voucher_rules)
 	if existing:
 		return skip(_("Sản phẩm đã có CTKM: {0}").format(existing))
-
-	# Re-created / split orders already copied promotions from their reference order.
-	if not manual and any(_get_promotions(item) for item in lines):
-		return
 
 	promos = _load_promotions(lines)
 	order_value = sum(_line_value_before_vouchers(item, promos) for item in lines)

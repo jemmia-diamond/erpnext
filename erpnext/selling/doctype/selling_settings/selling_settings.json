@@ -47,7 +47,6 @@
   "use_legacy_js_reactivity",
   "promotion_tab",
   "order_tier_voucher_section",
-  "auto_create_order_tier_voucher",
   "order_tier_voucher_promotion_group",
   "column_break_otv",
   "order_tier_voucher_excluded_types",
@@ -335,16 +334,10 @@
    "label": "Promotion"
   },
   {
-   "description": "Tiers for the fixed-amount Promotion (\"MM.YYYY: Voucher X (Y% đơn hàng) - ORDERxxx\") created from the \"Tạo CTKM theo % đơn\" button on a Sales Order Item. Auto-create on Sales Order insert is optional.",
+   "description": "Tiers for the fixed-amount Promotion (\"MM.YYYY: Voucher X (Y% đơn hàng) - ORDERxxx\") created from the \"Tạo CTKM theo % đơn\" button on a Sales Order Item.",
    "fieldname": "order_tier_voucher_section",
    "fieldtype": "Section Break",
    "label": "Order Tier Voucher"
-  },
-  {
-   "default": "0",
-   "fieldname": "auto_create_order_tier_voucher",
-   "fieldtype": "Check",
-   "label": "Auto-create Order Tier Voucher"
   },
   {
    "fieldname": "order_tier_voucher_promotion_group",
@@ -371,7 +364,6 @@
    "fieldname": "order_tier_voucher_rules",
    "fieldtype": "Table",
    "label": "Tiers",
-   "mandatory_depends_on": "auto_create_order_tier_voucher",
    "options": "Order Tier Voucher Rule"
   }
  ],
@@ -382,7 +374,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-15 16:31:05.692867",
+ "modified": "2026-12-15 16:35:13.387876",
  "modified_by": "Administrator",
  "module": "Selling",
  "name": "Selling Settings",

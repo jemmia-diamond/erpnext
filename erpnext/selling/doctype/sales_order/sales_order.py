@@ -1476,20 +1476,6 @@ class SalesOrder(SellingController):
 		self.auto_detect_split_orders()
 		self.update_ref_order_payment_entry_current_order_number()
 		self.transfer_payment_entry_references()
-		self.create_order_tier_voucher()
-
-	def create_order_tier_voucher(self):
-		from erpnext.selling.doctype.sales_order.services.order_tier_voucher import (
-			create_order_tier_voucher,
-		)
-
-		savepoint = "order_tier_voucher"
-		frappe.db.savepoint(savepoint)
-		try:
-			create_order_tier_voucher(self)
-		except Exception:
-			frappe.db.rollback(save_point=savepoint)
-			frappe.log_error(f"Order tier voucher failed for {self.name}")
 
 	def before_submit(self):
 		frappe.throw(_("Sales Order Submission is not allowed."))
