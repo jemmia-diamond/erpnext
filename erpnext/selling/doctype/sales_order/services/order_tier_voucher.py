@@ -66,6 +66,7 @@ def preview_order_tier_voucher(sales_order_name, item_name=None, percent=None):
 		"detected_percent": flt(plan.detected_rule.discount_percent) if plan.detected_rule else None,
 		"percents": plan.percents,
 		"order_value": plan.order_value,
+		"group_orders": plan.group_orders,
 		"amount": plan.amount,
 		"item_name": target.item_name,
 		"price_list_rate": flt(target.price_list_rate),
@@ -151,13 +152,16 @@ def _plan(sales_order, item_name=None, percent=None):
 		diamonds = [item for item in lines if _norm(item.get("type")) in DIAMOND_TYPES]
 		target = max(diamonds or lines, key=lambda item: flt(item.amount))
 
-	# Given item: only that line; otherwise any line.
-	existing = _find_tier_voucher([target] if item_name else lines, settings.order_tier_voucher_rules)
-	if existing:
-		return skip(_("Sản phẩm đã có CTKM: {0}").format(existing))
+	# Split orders: the tier is on the whole group (uncancelled orders only), one voucher per group.
+	other_lines, group_orders = _other_group_lines(sales_order, excluded)
+	group_lines = lines + other_lines
 
-	promos = _load_promotions(lines)
-	order_value = sum(_line_value_before_vouchers(item, promos) for item in lines)
+	existing = _find_tier_voucher(group_lines, settings.order_tier_voucher_rules)
+	if existing:
+		return skip(_("Đơn / nhóm đơn đã có CTKM: {0}").format(existing))
+
+	promos = _load_promotions(group_lines)
+	order_value = sum(_line_value_before_vouchers(item, promos) for item in group_lines)
 	rules = settings.order_tier_voucher_rules or []
 	detected_rule = _match_rule(rules, order_value)
 	if percent not in (None, ""):
@@ -187,12 +191,45 @@ def _plan(sales_order, item_name=None, percent=None):
 		detected_rule=detected_rule,
 		percents=sorted({flt(r.discount_percent) for r in rules}),
 		order_value=order_value,
+		group_orders=group_orders,
 		amount=amount,
 		priority=rule.priority or DEFAULT_PRIORITY,
 		today=today,
 		month_label=month_label,
 		title=f"{month_label}: Voucher {_vnd(amount)} ({flt(rule.discount_percent):g}% đơn hàng) - {group_name}",
 	)
+
+
+def _other_group_lines(sales_order, excluded):
+	"""Eligible lines of the other uncancelled orders in the same split group, and the group's order numbers.
+
+	Same group total as the Appointment client script: split_order_group_name, cancelled_status = Uncancelled.
+	"""
+	this_order = sales_order.get("order_number") or sales_order.name
+	group_name = sales_order.get("split_order_group_name")
+	if not group_name:
+		return [], [this_order]
+
+	others = frappe.get_all(
+		"Sales Order",
+		filters={
+			"split_order_group_name": group_name,
+			"cancelled_status": "Uncancelled",
+			"name": ["!=", sales_order.name],
+		},
+		fields=["name", "order_number"],
+		order_by="creation asc",
+	)
+	if not others:
+		return [], [this_order]
+
+	items = frappe.get_all(
+		"Sales Order Item",
+		filters={"parenttype": "Sales Order", "parent": ["in", [o.name for o in others]]},
+		fields=["name", "parent", "item_name", "type", "qty", "amount", "price_list_rate", "new_promotions"],
+	)
+	lines = [item for item in items if flt(item.amount) > 0 and _norm(item.type) not in excluded]
+	return lines, [this_order, *(o.order_number or o.name for o in others)]
 
 
 def _load_promotions(lines):
