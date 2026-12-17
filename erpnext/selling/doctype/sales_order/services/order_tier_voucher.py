@@ -15,12 +15,14 @@ import re
 
 import frappe
 from frappe import _
-from frappe.utils import flt, getdate
+from frappe.utils import escape_html, flt, get_fullname, getdate
 
 DEFAULT_PRIORITY = "G4"
 # Per-order voucher groups: applied after the tier voucher, so not part of its base.
 VOUCHER_PRIORITIES = {"G4", "G6"}
 MARKER = "Auto-created order tier voucher for Sales Order"
+# Mentioned (cc) in a comment on every custom-% voucher, so MKT sees the exceptions.
+CUSTOM_VOUCHER_CC = "tien.nguyenthi@jemmia.vn"
 # Hand-made tier vouchers: "Voucher 3.162.000 (2% đơn hàng) - ...", "(2% đơn)", "(1% tổng đơn)"
 TIER_TITLE = re.compile(r"\(\s*(\d+(?:[.,]\d+)?)\s*%\s*(?:tổng\s+)?đơn", re.IGNORECASE)
 
@@ -48,24 +50,40 @@ def get_tier_percents():
 
 
 @frappe.whitelist()
-def preview_order_tier_voucher(sales_order_name, item_name=None, percent=None):
+def preview_order_tier_voucher(
+	sales_order_name, item_name=None, percent=None, custom=0, amount=None, priority=None, lines=None
+):
 	"""What the button would create, for sales to review before confirming. Creates nothing.
 
 	percent: the operator's choice in the dialog; empty = the tier detected from the order value.
+	custom: any % (or, with amount, any exact amount) typed by the operator ("Tạo CTKM tuỳ chỉnh"), no tier needed.
+	priority: G4 or G6 chosen in the dialog; empty = the tier rule's (custom: G4).
+	lines: this order's lines as on screen (see _use_screen_lines).
 	"""
 	sales_order = frappe.get_doc("Sales Order", sales_order_name)
 	sales_order.check_permission("read")
-	plan = _plan(sales_order, item_name=item_name, percent=percent)
+	_use_screen_lines(sales_order, lines)
+	plan = _plan(
+		sales_order,
+		item_name=item_name,
+		percent=percent,
+		custom=frappe.utils.cint(custom),
+		amount=amount,
+		priority=priority,
+	)
 	target = plan.target
 	price_now = _line_unit_price(target, plan.promos, skip_vouchers=False)
 	price_after = price_now - plan.amount / flt(target.qty or 1)
 	return {
 		"title": plan.title,
 		"priority": plan.priority,
-		"percent": flt(plan.rule.discount_percent),
+		"percent": plan.percent,
+		"fixed_amount": plan.fixed_amount,
+		"effective_percent": round(plan.amount * 100 / plan.order_value, 2) if plan.order_value else None,
 		"detected_percent": flt(plan.detected_rule.discount_percent) if plan.detected_rule else None,
 		"percents": plan.percents,
 		"order_value": plan.order_value,
+		"group_orders": plan.group_orders,
 		"amount": plan.amount,
 		"item_name": target.item_name,
 		"price_list_rate": flt(target.price_list_rate),
@@ -77,11 +95,19 @@ def preview_order_tier_voucher(sales_order_name, item_name=None, percent=None):
 
 
 @frappe.whitelist()
-def create_order_tier_voucher_for(sales_order_name, item_name=None, percent=None):
+def create_order_tier_voucher_for(
+	sales_order_name, item_name=None, percent=None, custom=0, amount=None, priority=None, lines=None
+):
 	"""Manual button: with item_name the voucher goes on that line; otherwise on the main diamond line."""
 	sales_order = frappe.get_doc("Sales Order", sales_order_name)
 	sales_order.check_permission("write")
-	promotion, target = create_order_tier_voucher(sales_order, item_name=item_name, percent=percent)
+	_use_screen_lines(sales_order, lines)
+	custom = frappe.utils.cint(custom)
+	promotion, target = create_order_tier_voucher(
+		sales_order, item_name=item_name, percent=percent, custom=custom, amount=amount, priority=priority
+	)
+	if custom:
+		_comment_custom_voucher(promotion, sales_order)
 	return {
 		"name": promotion.name,
 		"title": promotion.title,
@@ -90,12 +116,16 @@ def create_order_tier_voucher_for(sales_order_name, item_name=None, percent=None
 	}
 
 
-def create_order_tier_voucher(sales_order, item_name=None, percent=None):
+def create_order_tier_voucher(
+	sales_order, item_name=None, percent=None, custom=False, amount=None, priority=None
+):
 	"""Create the tier voucher and add it to a line (the given item, or the main diamond line).
 
 	Throws the reason when it doesn't apply. Returns (promotion, target item).
 	"""
-	plan = _plan(sales_order, item_name=item_name, percent=percent)
+	plan = _plan(
+		sales_order, item_name=item_name, percent=percent, custom=custom, amount=amount, priority=priority
+	)
 
 	promotion = frappe.get_doc(
 		{
@@ -126,8 +156,54 @@ def create_order_tier_voucher(sales_order, item_name=None, percent=None):
 	return promotion, plan.target
 
 
-def _plan(sales_order, item_name=None, percent=None):
-	"""Work out the voucher (amount, title, target line) without creating anything."""
+# Line fields the dialog may send as they are on screen (unsaved edits included).
+SCREEN_LINE_FIELDS = ("new_promotions", "qty", "rate", "amount", "price_list_rate")
+
+
+def _use_screen_lines(sales_order, lines):
+	"""Use this order's lines as on screen instead of as saved: {item name: {new_promotions, qty, ...}}.
+
+	Sales often add / remove promotion pills and click the button before saving. Read from the DB,
+	a removed voucher still counts (ORDER118761: the 890.352 voucher counted twice, false "lệch" warning).
+	The new voucher is then added to the on-screen list, so the DB matches what the form will save.
+	"""
+	if not lines:
+		return
+	if isinstance(lines, str):
+		lines = json.loads(lines)
+	for item in sales_order.get("items") or []:
+		screen = lines.get(item.name)
+		if not isinstance(screen, dict):
+			continue
+		for field in SCREEN_LINE_FIELDS:
+			if field in screen:
+				value = screen[field]
+				item.set(field, json.dumps(value) if field == "new_promotions" else flt(value))
+
+
+def _comment_custom_voucher(promotion, sales_order):
+	"""Comment on the Promotion mentioning CUSTOM_VOUCHER_CC: who created this custom voucher, for which order."""
+	cc_name = frappe.db.get_value("User", CUSTOM_VOUCHER_CC, "full_name") or CUSTOM_VOUCHER_CC
+	order = sales_order.get("order_number") or sales_order.name
+	mention = (
+		f'<span class="mention" data-id="{CUSTOM_VOUCHER_CC}" data-value="{escape_html(cc_name)}" '
+		f'data-denotation-char="@">@{escape_html(cc_name)}</span>'
+	)
+	order_link = f'<a href="/desk/sales-order/{sales_order.name}">{escape_html(order)}</a>'
+	promotion.add_comment(
+		"Comment",
+		_("{0} {1} vừa tạo voucher này (CTKM tuỳ chỉnh) cho đơn {2}.").format(
+			mention, escape_html(get_fullname(frappe.session.user)), order_link
+		),
+	)
+
+
+def _plan(sales_order, item_name=None, percent=None, custom=False, amount=None, priority=None):
+	"""Work out the voucher (amount, title, target line) without creating anything.
+
+	custom: the operator's % (any 0-100) or exact amount is used as is, whatever the order value.
+	priority: G4 or G6 from the dialog, over the tier rule's.
+	"""
 
 	def skip(reason):
 		frappe.throw(reason, title=_("Không tạo được CTKM"))
@@ -151,16 +227,28 @@ def _plan(sales_order, item_name=None, percent=None):
 		diamonds = [item for item in lines if _norm(item.get("type")) in DIAMOND_TYPES]
 		target = max(diamonds or lines, key=lambda item: flt(item.amount))
 
-	# Given item: only that line; otherwise any line.
-	existing = _find_tier_voucher([target] if item_name else lines, settings.order_tier_voucher_rules)
-	if existing:
-		return skip(_("Sản phẩm đã có CTKM: {0}").format(existing))
+	# Split orders: the tier is on the whole group (uncancelled orders only), one voucher per group.
+	other_lines, group_orders = _other_group_lines(sales_order, excluded)
+	group_lines = lines + other_lines
 
-	promos = _load_promotions(lines)
-	order_value = sum(_line_value_before_vouchers(item, promos) for item in lines)
+	existing = _find_tier_voucher(group_lines, settings.order_tier_voucher_rules)
+	if existing:
+		return skip(_("Đơn / nhóm đơn đã có CTKM: {0}").format(existing))
+
+	promos = _load_promotions(group_lines)
+	order_value = sum(_line_value_before_vouchers(item, promos) for item in group_lines)
 	rules = settings.order_tier_voucher_rules or []
 	detected_rule = _match_rule(rules, order_value)
-	if percent not in (None, ""):
+	if priority and priority not in VOUCHER_PRIORITIES:
+		return skip(_("Priority chỉ được chọn G4 hoặc G6"))
+	fixed_amount = bool(custom and amount not in (None, ""))
+	if fixed_amount:
+		rule = frappe._dict(discount_percent=None, priority=DEFAULT_PRIORITY)
+	elif custom:
+		rule = frappe._dict(discount_percent=flt(percent), priority=DEFAULT_PRIORITY)
+		if not 0 < rule.discount_percent < 100:
+			return skip(_("Nhập mức % lớn hơn 0 và nhỏ hơn 100"))
+	elif percent not in (None, ""):
 		# Operator's choice in the dialog: any % from the tier table.
 		rule = next((r for r in rules if flt(r.discount_percent) == flt(percent)), None)
 		if not rule:
@@ -170,7 +258,13 @@ def _plan(sales_order, item_name=None, percent=None):
 	if not rule:
 		return skip(_("Giá trị đơn {0} chưa đạt mức CTKM % đơn hàng nào").format(_vnd(order_value)))
 
-	amount = round(order_value * flt(rule.discount_percent) / 100, -3)
+	if fixed_amount:
+		# Exact amount typed by the operator, kept as is (no rounding).
+		amount = flt(amount)
+		if not 0 < amount < flt(target.amount):
+			return skip(_("Nhập số tiền lớn hơn 0 và nhỏ hơn giá dòng {0}").format(_vnd(flt(target.amount))))
+	else:
+		amount = round(order_value * flt(rule.discount_percent) / 100, -3)
 	if amount <= 0:
 		return skip(_("Số tiền CTKM bằng 0"))
 
@@ -179,20 +273,56 @@ def _plan(sales_order, item_name=None, percent=None):
 	group_name = (
 		sales_order.get("split_order_group_name") or sales_order.get("order_number") or sales_order.name
 	)
+	label = "" if fixed_amount else f" ({flt(rule.discount_percent):g}% đơn hàng)"
 	return frappe._dict(
 		settings=settings,
 		target=target,
 		promos=promos,
 		rule=rule,
 		detected_rule=detected_rule,
+		percent=None if fixed_amount else flt(rule.discount_percent),
+		fixed_amount=fixed_amount,
 		percents=sorted({flt(r.discount_percent) for r in rules}),
 		order_value=order_value,
+		group_orders=group_orders,
 		amount=amount,
-		priority=rule.priority or DEFAULT_PRIORITY,
+		priority=priority or rule.priority or DEFAULT_PRIORITY,
 		today=today,
 		month_label=month_label,
-		title=f"{month_label}: Voucher {_vnd(amount)} ({flt(rule.discount_percent):g}% đơn hàng) - {group_name}",
+		title=f"{month_label}: Voucher {_vnd(amount)}{label} - {group_name}",
 	)
+
+
+def _other_group_lines(sales_order, excluded):
+	"""Eligible lines of the other uncancelled orders in the same split group, and the group's order numbers.
+
+	Same group total as the Appointment client script: split_order_group_name, cancelled_status = Uncancelled.
+	"""
+	this_order = sales_order.get("order_number") or sales_order.name
+	group_name = sales_order.get("split_order_group_name")
+	if not group_name:
+		return [], [this_order]
+
+	others = frappe.get_all(
+		"Sales Order",
+		filters={
+			"split_order_group_name": group_name,
+			"cancelled_status": "Uncancelled",
+			"name": ["!=", sales_order.name],
+		},
+		fields=["name", "order_number"],
+		order_by="creation asc",
+	)
+	if not others:
+		return [], [this_order]
+
+	items = frappe.get_all(
+		"Sales Order Item",
+		filters={"parenttype": "Sales Order", "parent": ["in", [o.name for o in others]]},
+		fields=["name", "parent", "item_name", "type", "qty", "amount", "price_list_rate", "new_promotions"],
+	)
+	lines = [item for item in items if flt(item.amount) > 0 and _norm(item.type) not in excluded]
+	return lines, [this_order, *(o.order_number or o.name for o in others)]
 
 
 def _load_promotions(lines):
