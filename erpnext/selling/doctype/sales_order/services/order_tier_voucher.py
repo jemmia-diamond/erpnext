@@ -15,14 +15,16 @@ import re
 
 import frappe
 from frappe import _
-from frappe.utils import escape_html, flt, get_fullname, getdate
+from frappe.utils import cint, escape_html, flt, get_fullname, get_url, getdate
+
+from erpnext.utilities import lark
 
 DEFAULT_PRIORITY = "G4"
 # Per-order voucher groups: applied after the tier voucher, so not part of its base.
 VOUCHER_PRIORITIES = {"G4", "G6"}
 MARKER = "Auto-created order tier voucher for Sales Order"
-# Mentioned (cc) in a comment on every custom-% voucher, so MKT sees the exceptions.
-CUSTOM_VOUCHER_CC = "tien.nguyenthi@jemmia.vn"
+# Selling Settings "Max Vouchers per Order Group" left empty.
+DEFAULT_MAX_VOUCHERS = 3
 # Hand-made tier vouchers: "Voucher 3.162.000 (2% đơn hàng) - ...", "(2% đơn)", "(1% tổng đơn)"
 TIER_TITLE = re.compile(r"\(\s*(\d+(?:[.,]\d+)?)\s*%\s*(?:tổng\s+)?đơn", re.IGNORECASE)
 
@@ -106,8 +108,7 @@ def create_order_tier_voucher_for(
 	promotion, target = create_order_tier_voucher(
 		sales_order, item_name=item_name, percent=percent, custom=custom, amount=amount, priority=priority
 	)
-	if custom:
-		_comment_custom_voucher(promotion, sales_order)
+	_notify_voucher(promotion, sales_order, custom)
 	return {
 		"name": promotion.name,
 		"title": promotion.title,
@@ -181,21 +182,46 @@ def _use_screen_lines(sales_order, lines):
 				item.set(field, json.dumps(value) if field == "new_promotions" else flt(value))
 
 
-def _comment_custom_voucher(promotion, sales_order):
-	"""Comment on the Promotion mentioning CUSTOM_VOUCHER_CC: who created this custom voucher, for which order."""
-	cc_name = frappe.db.get_value("User", CUSTOM_VOUCHER_CC, "full_name") or CUSTOM_VOUCHER_CC
+def _notify_voucher(promotion, sales_order, custom):
+	"""Every voucher (tier or custom): a comment on the Promotion (who, which order) and a message to the MKT Lark group."""
+	kind = "CTKM tuỳ chỉnh" if custom else "CTKM % đơn"
 	order = sales_order.get("order_number") or sales_order.name
-	mention = (
-		f'<span class="mention" data-id="{CUSTOM_VOUCHER_CC}" data-value="{escape_html(cc_name)}" '
-		f'data-denotation-char="@">@{escape_html(cc_name)}</span>'
-	)
+	user = get_fullname(frappe.session.user)
 	order_link = f'<a href="/desk/sales-order/{sales_order.name}">{escape_html(order)}</a>'
-	promotion.add_comment(
-		"Comment",
-		_("{0} {1} vừa tạo voucher này (CTKM tuỳ chỉnh) cho đơn {2}.").format(
-			mention, escape_html(get_fullname(frappe.session.user)), order_link
-		),
+	settings = (
+		frappe.db.get_value(
+			"Selling Settings",
+			None,
+			["order_tier_voucher_no_comment", "order_tier_voucher_lark_chat_id"],
+			as_dict=True,
+		)
+		or frappe._dict()
 	)
+	if not cint(settings.order_tier_voucher_no_comment):
+		promotion.add_comment(
+			"Comment",
+			_("{0} vừa tạo voucher này ({1}) cho đơn {2}.").format(escape_html(user), kind, order_link),
+		)
+	chat_id = settings.order_tier_voucher_lark_chat_id
+	if chat_id and lark.is_configured():
+		frappe.enqueue(
+			"erpnext.selling.doctype.sales_order.services.order_tier_voucher.notify_voucher",
+			queue="short",
+			enqueue_after_commit=True,
+			chat_id=chat_id,
+			text=f"{user} vừa tạo voucher ({kind})\n"
+			f"Đơn: {order}\n"
+			f"Voucher: {promotion.title}\n"
+			f"{get_url(f'/desk/promotion/{promotion.name}')}",
+		)
+
+
+def notify_voucher(chat_id, text):
+	"""Background job: a failed Lark message is logged, never blocks the voucher."""
+	try:
+		lark.send_group_text(chat_id, text)
+	except Exception:
+		frappe.log_error(title="Lark: order voucher notification")
 
 
 def _plan(sales_order, item_name=None, percent=None, custom=False, amount=None, priority=None):
@@ -227,13 +253,17 @@ def _plan(sales_order, item_name=None, percent=None, custom=False, amount=None, 
 		diamonds = [item for item in lines if _norm(item.get("type")) in DIAMOND_TYPES]
 		target = max(diamonds or lines, key=lambda item: flt(item.amount))
 
-	# Split orders: the tier is on the whole group (uncancelled orders only), one voucher per group.
+	# Split orders: the tier is on the whole group (uncancelled orders only), and the voucher limit too.
 	other_lines, group_orders = _other_group_lines(sales_order, excluded)
 	group_lines = lines + other_lines
 
-	existing = _find_tier_voucher(group_lines, settings.order_tier_voucher_rules)
-	if existing:
-		return skip(_("Đơn / nhóm đơn đã có CTKM: {0}").format(existing))
+	# Up to N vouchers per group (MKT, 23/12: sales split the discount over stone / setting).
+	vouchers = _find_vouchers(group_lines)
+	max_vouchers = cint(settings.order_tier_voucher_max_per_group) or DEFAULT_MAX_VOUCHERS
+	if len(vouchers) >= max_vouchers:
+		return skip(
+			_("Nhóm đơn đã đủ {0} voucher: {1}").format(max_vouchers, "; ".join(v.title for v in vouchers))
+		)
 
 	promos = _load_promotions(group_lines)
 	order_value = sum(_line_value_before_vouchers(item, promos) for item in group_lines)
@@ -257,6 +287,15 @@ def _plan(sales_order, item_name=None, percent=None, custom=False, amount=None, 
 		rule = detected_rule
 	if not rule:
 		return skip(_("Giá trị đơn {0} chưa đạt mức CTKM % đơn hàng nào").format(_vnd(order_value)))
+	if not custom:
+		# Each tier % once per group; other vouchers go through "Tạo CTKM tuỳ chỉnh".
+		used = next((v for v in vouchers if v.percent == flt(rule.discount_percent)), None)
+		if used:
+			return skip(
+				_("Mức {0}% đã được tạo cho nhóm đơn: {1}").format(
+					f"{flt(rule.discount_percent):g}", used.title
+				)
+			)
 
 	if fixed_amount:
 		# Exact amount typed by the operator, kept as is (no rounding).
@@ -350,11 +389,19 @@ def _line_value_before_vouchers(item, promos):
 	"""Line price after its promotions, before per-order vouchers.
 
 	ORDER118720: 203,950,000 → 18% → 0.5% → 5% = 158,082,665 (vouchers after that are skipped).
-	A line with no promotions yet (e.g. at insert) counts at its actual amount.
+	A line with no promotions other than vouchers counts at its actual amount, so adding a voucher
+	doesn't move the base of the next one.
 	"""
-	if not _get_promotions(item):
+	if not any(not _is_voucher(promos.get(name)) for name in _get_promotions(item)):
 		return flt(item.amount)
 	return _line_unit_price(item, promos, skip_vouchers=True) * flt(item.qty)
+
+
+def _is_voucher(promo):
+	"""Per-order voucher (G4 / G6 or auto-created): applied after the tier base. Unknown promotions are not."""
+	return bool(
+		promo and (promo.priority in VOUCHER_PRIORITIES or (promo.description or "").startswith(MARKER))
+	)
 
 
 def _line_unit_price(item, promos, skip_vouchers):
@@ -364,9 +411,7 @@ def _line_unit_price(item, promos, skip_vouchers):
 		promo = promos.get(name)
 		if not promo:
 			continue
-		if skip_vouchers and (
-			promo.priority in VOUCHER_PRIORITIES or (promo.description or "").startswith(MARKER)
-		):
+		if skip_vouchers and _is_voucher(promo):
 			continue
 		price = _apply_line_promotion(price, promo)
 	return price
@@ -388,20 +433,26 @@ def _apply_line_promotion(price, promo):
 	return price
 
 
-def _find_tier_voucher(lines, rules):
-	"""Title of a tier voucher already on any line: auto-created, or hand-made at a tier %."""
+def _find_vouchers(lines):
+	"""Order vouchers already on the lines (each counted once): auto-created, or hand-made "(x% đơn)".
+
+	percent: the % in the title, None for an exact-amount voucher.
+	"""
 	names = list({name for item in lines for name in _get_promotions(item)})
 	if not names:
-		return
-	tier_percents = {flt(rule.discount_percent) for rule in rules or []}
+		return []
+	vouchers = []
 	for promo in frappe.get_all(
-		"Promotion", filters={"name": ["in", names]}, fields=["title", "description"]
+		"Promotion", filters={"name": ["in", names]}, fields=["title", "description"], order_by="creation asc"
 	):
-		if (promo.description or "").startswith(MARKER):
-			return promo.title
 		match = TIER_TITLE.search(promo.title or "")
-		if match and flt(match.group(1).replace(",", ".")) in tier_percents:
-			return promo.title
+		if match or (promo.description or "").startswith(MARKER):
+			vouchers.append(
+				frappe._dict(
+					title=promo.title, percent=flt(match.group(1).replace(",", ".")) if match else None
+				)
+			)
+	return vouchers
 
 
 def _match_rule(rules, order_value):
