@@ -32,6 +32,9 @@ class Promotion(Document):
 		is_expired: DF.Check
 		max_value: DF.Float
 		min_value: DF.Float
+		order_voucher_percent: DF.Float
+		order_voucher_sales_order: DF.Data | None
+		order_voucher_type: DF.Literal["", "Tier", "Custom"]
 		priority: DF.Literal["", "G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7"]
 		product_category: DF.Literal["Kim Cương Viên", "Vỏ Trang Sức", "Khác"]
 		promotion_group: DF.Link | None

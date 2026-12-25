@@ -16,5 +16,8 @@ class BaseConfig:
     HARAVAN_TOKEN: str = frappe.conf.get("haravan_token")
     COMPRESSOR_SERVICE_URL: str = frappe.conf.get("compressor_service_url")
     COMPRESSOR_SERVICE_API_KEY: str = frappe.conf.get("compressor_service_api_key")
+    LARK_APP_ID: str = frappe.conf.get("lark_app_id")
+    LARK_APP_SECRET: str = frappe.conf.get("lark_app_secret")
+    LARK_API_ENDPOINT: str = frappe.conf.get("lark_api_endpoint")
 
 config = BaseConfig()

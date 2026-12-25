@@ -48,6 +48,9 @@
   "promotion_tab",
   "order_tier_voucher_section",
   "order_tier_voucher_promotion_group",
+  "order_tier_voucher_max_per_group",
+  "order_tier_voucher_lark_chat_id",
+  "order_tier_voucher_no_comment",
   "column_break_otv",
   "order_tier_voucher_excluded_types",
   "order_tier_voucher_rules_section",
@@ -346,6 +349,27 @@
    "options": "Promotion Group"
   },
   {
+   "default": "3",
+   "description": "Most vouchers (tier + custom) on one split order group, counted over its uncancelled orders. Each tier % only once.",
+   "fieldname": "order_tier_voucher_max_per_group",
+   "fieldtype": "Int",
+   "label": "Max Vouchers per Order Group",
+   "non_negative": 1
+  },
+  {
+   "description": "Lark group (oc_...) told when a voucher is created (\"Tạo CTKM theo % đơn\" or \"Tạo CTKM tuỳ chỉnh\"). Empty = no message. The Lark app's bot must be in the group.",
+   "fieldname": "order_tier_voucher_lark_chat_id",
+   "fieldtype": "Data",
+   "label": "Lark Group Chat ID"
+  },
+  {
+   "default": "0",
+   "description": "Tick = no comment on the Promotion when a voucher is created (the Lark message is still sent).",
+   "fieldname": "order_tier_voucher_no_comment",
+   "fieldtype": "Check",
+   "label": "Don't Comment on Voucher Promotion"
+  },
+  {
    "fieldname": "column_break_otv",
    "fieldtype": "Column Break"
   },
@@ -374,7 +398,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-15 16:35:13.387876",
+ "modified": "2026-12-25 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Selling",
  "name": "Selling Settings",

@@ -61,6 +61,9 @@ class SellingSettings(Document):
 		maintain_same_rate_action: DF.Literal["Stop", "Warn"]
 		maintain_same_sales_rate: DF.Check
 		order_tier_voucher_excluded_types: DF.SmallText | None
+		order_tier_voucher_lark_chat_id: DF.Data | None
+		order_tier_voucher_max_per_group: DF.Int
+		order_tier_voucher_no_comment: DF.Check
 		order_tier_voucher_promotion_group: DF.Link | None
 		order_tier_voucher_rules: DF.Table[OrderTierVoucherRule]
 		role_to_override_stop_action: DF.Link | None
