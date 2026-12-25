@@ -25,7 +25,10 @@
   "description",
   "bizfly_id",
   "promotion_month",
-  "promotion_group"
+  "promotion_group",
+  "order_voucher_type",
+  "order_voucher_percent",
+  "order_voucher_sales_order"
  ],
  "fields": [
   {
@@ -159,12 +162,40 @@
    "fieldtype": "Link",
    "label": "Promotion Group",
    "options": "Promotion Group"
+  },
+  {
+   "description": "Set by the Sales Order voucher buttons: Tier = \"Tạo CTKM theo % đơn\", Custom = \"Tạo CTKM tuỳ chỉnh\". Counted in the per-group voucher limit.",
+   "fieldname": "order_voucher_type",
+   "fieldtype": "Select",
+   "hidden": 1,
+   "label": "Order Voucher Type",
+   "no_copy": 1,
+   "options": "\nTier\nCustom",
+   "read_only": 1
+  },
+  {
+   "description": "Order value % of the voucher; 0 for an exact-amount voucher.",
+   "fieldname": "order_voucher_percent",
+   "fieldtype": "Float",
+   "hidden": 1,
+   "label": "Order Voucher Percent",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "description": "Sales Order the voucher was created for.",
+   "fieldname": "order_voucher_sales_order",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Order Voucher Sales Order",
+   "no_copy": 1,
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-05 18:00:00.000000",
+ "modified": "2026-12-25 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Selling",
  "name": "Promotion",

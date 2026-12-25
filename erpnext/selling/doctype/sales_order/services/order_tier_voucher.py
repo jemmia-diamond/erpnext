@@ -23,6 +23,8 @@ DEFAULT_PRIORITY = "G4"
 # Per-order voucher groups: applied after the tier voucher, so not part of its base.
 VOUCHER_PRIORITIES = {"G4", "G6"}
 MARKER = "Auto-created order tier voucher for Sales Order"
+# Promotion.order_voucher_type
+TIER, CUSTOM = "Tier", "Custom"
 # Selling Settings "Max Vouchers per Order Group" left empty.
 DEFAULT_MAX_VOUCHERS = 3
 # Hand-made tier vouchers: "Voucher 3.162.000 (2% đơn hàng) - ...", "(2% đơn)", "(1% tổng đơn)"
@@ -146,6 +148,9 @@ def create_order_tier_voucher(
 			"is_expired": 1,
 			"promotion_month": frappe.db.get_value("Promotion Month", {"title": plan.month_label}),
 			"promotion_group": plan.settings.order_tier_voucher_promotion_group,
+			"order_voucher_type": CUSTOM if custom else TIER,
+			"order_voucher_percent": plan.percent or 0,
+			"order_voucher_sales_order": sales_order.name,
 		}
 	).insert(ignore_permissions=True)
 
@@ -379,7 +384,7 @@ def _load_promotions(lines):
 				"discount_type",
 				"discount_percent",
 				"discount_amount",
-				"description",
+				"order_voucher_type",
 			],
 		)
 	}
@@ -398,10 +403,8 @@ def _line_value_before_vouchers(item, promos):
 
 
 def _is_voucher(promo):
-	"""Per-order voucher (G4 / G6 or auto-created): applied after the tier base. Unknown promotions are not."""
-	return bool(
-		promo and (promo.priority in VOUCHER_PRIORITIES or (promo.description or "").startswith(MARKER))
-	)
+	"""Per-order voucher (G4 / G6 or button-created): applied after the tier base. Unknown promotions are not."""
+	return bool(promo and (promo.priority in VOUCHER_PRIORITIES or promo.order_voucher_type))
 
 
 def _line_unit_price(item, promos, skip_vouchers):
@@ -434,24 +437,28 @@ def _apply_line_promotion(price, promo):
 
 
 def _find_vouchers(lines):
-	"""Order vouchers already on the lines (each counted once): auto-created, or hand-made "(x% đơn)".
+	"""Order vouchers already on the lines (each counted once): button-created (order_voucher_type),
+	or hand-made "(x% đơn)" by title.
 
-	percent: the % in the title, None for an exact-amount voucher.
+	percent: the voucher's order %, None for an exact-amount voucher.
 	"""
 	names = list({name for item in lines for name in _get_promotions(item)})
 	if not names:
 		return []
 	vouchers = []
 	for promo in frappe.get_all(
-		"Promotion", filters={"name": ["in", names]}, fields=["title", "description"], order_by="creation asc"
+		"Promotion",
+		filters={"name": ["in", names]},
+		fields=["title", "order_voucher_type", "order_voucher_percent"],
+		order_by="creation asc",
 	):
-		match = TIER_TITLE.search(promo.title or "")
-		if match or (promo.description or "").startswith(MARKER):
-			vouchers.append(
-				frappe._dict(
-					title=promo.title, percent=flt(match.group(1).replace(",", ".")) if match else None
-				)
-			)
+		if promo.order_voucher_type:
+			percent = flt(promo.order_voucher_percent) or None
+		elif match := TIER_TITLE.search(promo.title or ""):
+			percent = flt(match.group(1).replace(",", "."))
+		else:
+			continue
+		vouchers.append(frappe._dict(title=promo.title, type=promo.order_voucher_type, percent=percent))
 	return vouchers
 
 
